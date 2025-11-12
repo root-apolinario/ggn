@@ -1,0 +1,72 @@
+name: Continuous Persistent VPS
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'  # Every 6 hours
+  workflow_dispatch:
+
+jobs:
+  vps-session:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350  # Just under 6 hours
+
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Set hostname to ggn
+        run: sudo hostnamectl set-hostname ggn
+
+      - name: Download VPS backup (if any)
+        uses: actions/download-artifact@v4
+        with:
+          name: vps-backup
+          path: ./backup
+        continue-on-error: true
+
+      - name: Install prerequisites
+        run: |
+          sudo apt update
+          sudo apt install -y tmate curl unzip sudo net-tools neofetch
+
+      - name: Restore backup files
+        run: |
+          if [ -f ./backup/backup.zip ]; then
+            unzip -o ./backup/backup.zip -d /
+          else
+            echo "No backup found, starting fresh"
+          fi
+
+      - name: Create user ggn with sudo
+        run: |
+          if ! id -u ggn >/dev/null 2>&1; then
+            sudo useradd -m -s /bin/bash ggn
+            echo "ggn:ggn" | sudo chpasswd
+            sudo usermod -aG sudo ggn
+            echo "ggn ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/ggn
+          fi
+
+      - name: Start tmate session for SSH access
+        uses: mxschmitt/action-tmate@v3
+
+      - name: Show tmate info
+        run: |
+          echo "🔑 tmate SSH session info:"
+          echo ""
+          echo "Use the below command to connect:"
+          cat $HOME/.tmate.sock/ssh || echo "tmate info not available"
+
+      - name: Sleep to keep VPS alive
+        run: sleep 21600  # 6 hours
+
+      - name: Backup VPS data
+        run: |
+          sudo mkdir -p /opt/vps-backup/data
+          sudo chown -R $USER:$USER /opt/vps-backup
+          zip -r backup.zip /opt/vps-backup
+
+      - name: Upload VPS backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vps-backup
+          path: backup.zip
